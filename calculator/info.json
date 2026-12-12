@@ -3,7 +3,7 @@
     "The Tsubaki Bot Team"
   ],
   "description": "Calculate expressions via python exec, but safely so users can do it too!",
-  "end_user_data_statement": "The five most recent answers in each channel are stored.",
+  "end_user_data_statement": "The most recent calculator answers in each channel are stored.",
   "install_msg": "Use [p]calculator to get started, and use [p]helpcalc for help.",
   "short": "A fancy python powered calculator",
   "min_bot_version": "3.4.0",
