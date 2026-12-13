@@ -89,10 +89,10 @@ class AnswerSlots:
 
     @classmethod
     def history(cls, stored: Any) -> List[str]:
-        """Coerce a stored per-channel config value to a newest-first result list.
+        """Coerce a stored per-channel config value to a newest-first answer list.
 
         Accepts a legacy single string (wrapping it in a one-element list),
-        drops any non-string entries from a stored list, and caps the result at
+        drops any non-string entries from a stored list, and caps the history at
         ``ANS_HISTORY_LIMIT``. The stored order is preserved; this does not sort
         or otherwise reorder the history.
         """
@@ -273,7 +273,7 @@ class Calculator(commands.Cog):
         for index, value in enumerate(history, start=1):
             if not self._validate_saved_value(value):
                 if index in ans_refs:
-                    await ctx.send("The previous saved result ({}) is invalid.".format(value))
+                    await ctx.send("The previous saved answer ({}) is invalid.".format(value))
                     return
                 value = "None"
             if index == 1:
