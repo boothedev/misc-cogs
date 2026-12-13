@@ -273,7 +273,7 @@ class Calculator(commands.Cog):
         for index, value in enumerate(history, start=1):
             if not self._validate_saved_value(value):
                 if index in ans_refs:
-                    await ctx.send("The previous saved result ({}) was invalid.".format(value))
+                    await ctx.send("The previous saved result ({}) is invalid.".format(value))
                     return
                 value = "None"
             if index == 1:
