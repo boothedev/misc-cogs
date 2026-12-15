@@ -34,7 +34,7 @@ TIME_AT_PATTERNS = (
                 |
                 (?P<month_name>january|february|march|april|may|june|july|august|september|
                 october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)
-                \s+(?P<day2>\d{1,2})
+                \s+(?P<day2>\d{1,2})(?:\s+(?P<year2>\d{4}))?
                 |
                 (?P<weekday>monday|tuesday|wednesday|thursday|friday|saturday|sunday)
                 |
@@ -103,13 +103,15 @@ def datetime_from_match(
     tomorrow = match.get('tomorrow')
     month_name = match.get('month_name')
 
-    if not (weekday or tomorrow or month_name or match.get('year') or match.get('month')
-            or match.get('day') or match.get('day2') or match.get('hour')
-            or match.get('minute') or match.get('merid')):
+    if not (weekday or tomorrow or month_name or match.get('year') or match.get('year2')
+            or match.get('month') or match.get('day') or match.get('day2')
+            or match.get('hour') or match.get('minute') or match.get('merid')):
         return None
 
     if match.get('year'):
         defaults['year'] = int(match['year'])
+    elif match.get('year2'):
+        defaults['year'] = int(match['year2'])
     if month_name:
         defaults['month'] = MONTHS[month_name.lower()]
         defaults['day'] = int(match['day2'])
@@ -141,6 +143,9 @@ def datetime_from_match(
         if key != 'merid':
             defaults[key] = int(defaults[key])
 
+    has_date = bool(match.get('year') or match.get('year2') or match.get('month')
+                    or match.get('day') or match.get('day2') or month_name
+                    or weekday or tomorrow)
     explicit_merid = match.get('merid')
     if explicit_merid and explicit_merid.lower() == 'pm':
         if defaults['hour'] < 12:
@@ -148,7 +153,8 @@ def datetime_from_match(
     elif explicit_merid and explicit_merid.lower() == 'am':
         if defaults['hour'] == 12:
             defaults['hour'] = 0
-    elif not explicit_merid and meridiem_default == 'NONE' and defaults['hour'] < now.hour:
+    elif (not explicit_merid and meridiem_default == 'NONE' and not has_date
+          and defaults['hour'] < now.hour):
         defaults['hour'] += 12
 
     if defaults['hour'] >= 24:
@@ -222,8 +228,16 @@ def tzstr_to_tz(tzstr: str) -> Any:
         return pytz.timezone('Europe/Paris')
     if tzstr in TZ_LOOKUP:
         return TZ_LOOKUP[tzstr]
-    if match := re.match(r"^UTC([-+]\d+)$", tzstr):
-        return timezone(timedelta(hours=int(match.group(1))))
+    if match := re.match(r"^UTC([-+])(\d{1,2})(?::(\d{2}))?$", tzstr):
+        sign = 1 if match.group(1) == '+' else -1
+        hours = int(match.group(2))
+        minutes = int(match.group(3) or 0)
+        if minutes >= 60:
+            raise commands.UserFeedbackCheckFailure("Invalid timezone: " + tzstr)
+        offset = timedelta(hours=hours, minutes=minutes) * sign
+        if not -timedelta(hours=24) < offset < timedelta(hours=24):
+            raise commands.UserFeedbackCheckFailure("Invalid timezone: " + tzstr)
+        return timezone(offset)
     for name in pytz.all_timezones:
         if tzstr in name.upper().split("/"):
             return pytz.timezone(name)
@@ -268,6 +282,20 @@ def tin2tdelta(tinstr: str) -> Any:
     return result
 
 
+def tin2tdelta_seconds(tinstr: str) -> float:
+    """Parse a duration into seconds, rejecting months/years and non-positive values."""
+    delta = tin2tdelta(tinstr)
+    if not isinstance(delta, timedelta):
+        raise commands.UserFeedbackCheckFailure(
+            inline("Months and years aren't supported for intervals. "
+                   "Use minutes, hours, days, or weeks.")
+        )
+    seconds = delta.total_seconds()
+    if seconds <= 0:
+        raise commands.UserFeedbackCheckFailure(inline("Interval must be a positive duration."))
+    return seconds
+
+
 def ydhm(seconds: float) -> str:
     y, seconds = divmod(seconds, 60 * 60 * 24 * 365)
     d, seconds = divmod(seconds, 60 * 60 * 24)
@@ -292,10 +320,11 @@ def format_rm_time(ctx_channel: Any, rmtime: datetime, text: str, D_TZ: Any, sho
             text,
             ydhm((rmtime - utcnow()).total_seconds() + 2)
         )
+    local_dt = pytz.utc.localize(rmtime).astimezone(D_TZ)
     return "'{}' on {} {} ({} from now)".format(
         text,
-        pytz.utc.localize(rmtime).astimezone(D_TZ).strftime(DT_FORMAT),
-        get_tz_name(D_TZ, rmtime),
+        local_dt.strftime(DT_FORMAT),
+        get_tz_name(D_TZ, local_dt),
         ydhm((rmtime - utcnow()).total_seconds() + 2)
     )
 
@@ -303,10 +332,11 @@ def format_rm_time(ctx_channel: Any, rmtime: datetime, text: str, D_TZ: Any, sho
 def get_tz_name(tz: Any, dt: Optional[datetime] = None) -> Optional[str]:
     if dt is None:
         dt = utcnow()
+    if dt.tzinfo is None:
+        tznowname = tz.tzname(dt)
     else:
-        dt = dt.replace(tzinfo=None)
+        tznowname = dt.tzname()
     tzname = tz.tzname(datetime(year=dt.year, month=1, day=1))
-    tznowname = tz.tzname(dt)
     if tzname != tznowname and tznowname:
         return "{} ({})".format(tzname, tznowname)
     return tzname
