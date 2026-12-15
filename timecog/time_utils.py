@@ -16,20 +16,35 @@ TZ_LOOKUP = {
 
 WEEKDAYS = ('monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday')
 
+MONTHS = {
+    'january': 1, 'february': 2, 'march': 3, 'april': 4, 'may': 5, 'june': 6,
+    'july': 7, 'august': 8, 'september': 9, 'sept': 9, 'october': 10,
+    'november': 11, 'december': 12,
+    'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'jun': 6, 'jul': 7, 'aug': 8,
+    'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12,
+}
+
 TIME_AT_PATTERNS = (
     re.compile(
         r'''
         ^\s*
         (?:
-            (?:(?P<year>\d{4})[-/])?(?P<month>\d+)[-/](?P<day>\d+)\s+
-            |
-            (?P<weekday>monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+
+            (?:
+                (?:(?P<year>\d{4})[-/])?(?P<month>\d{1,2})[-/](?P<day>\d{1,2})
+                |
+                (?P<month_name>january|february|march|april|may|june|july|august|september|
+                october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)
+                \s+(?P<day2>\d{1,2})
+                |
+                (?P<weekday>monday|tuesday|wednesday|thursday|friday|saturday|sunday)
+                |
+                (?P<tomorrow>tomorrow)
+            )
+            \s+
         )?
         (?:
-            (?P<hour>\d+):?(?P<minute>\d\d)?\s?(?P<merid>pm|am)?
+            (?P<hour>\d{1,2})(?:(?::(?P<minute>\d{2}))|(?=\s*(?:am|pm)))\s*(?P<merid>am|pm)?
         )?
-        (?:\s+"?(?P<input>.*)"?)?
-        \s*$
         ''',
         re.IGNORECASE | re.VERBOSE,
     ),
@@ -80,23 +95,58 @@ def datetime_from_match(
         'minute': 0,
         'merid': meridiem_default,
     }
-    if not any(match.get(key) for key in defaults):
+    weekday = match.get('weekday')
+    tomorrow = match.get('tomorrow')
+    month_name = match.get('month_name')
+
+    if not (weekday or tomorrow or month_name or match.get('year') or match.get('month')
+            or match.get('day') or match.get('day2') or match.get('hour')
+            or match.get('minute') or match.get('merid')):
         return None
 
-    defaults.update({key: value for key, value in match.items() if value and key in defaults})
-    weekday = match.get('weekday')
+    if match.get('year'):
+        defaults['year'] = int(match['year'])
+    if month_name:
+        defaults['month'] = MONTHS[month_name.lower()]
+        defaults['day'] = int(match['day2'])
+    else:
+        if match.get('month'):
+            defaults['month'] = int(match['month'])
+        if match.get('day'):
+            defaults['day'] = int(match['day'])
+    if match.get('hour'):
+        defaults['hour'] = int(match['hour'])
+    if match.get('minute'):
+        defaults['minute'] = int(match['minute'])
+    if match.get('merid'):
+        defaults['merid'] = match['merid']
+
     if weekday:
         days_until = (WEEKDAYS.index(weekday.lower()) - now.weekday()) % len(WEEKDAYS)
         weekday_date = now.date() + timedelta(days=days_until)
-        defaults.update(year=weekday_date.year, month=weekday_date.month, day=weekday_date.day)
+        defaults['year'] = weekday_date.year
+        defaults['month'] = weekday_date.month
+        defaults['day'] = weekday_date.day
+    elif tomorrow:
+        tomorrow_date = now.date() + timedelta(days=1)
+        defaults['year'] = tomorrow_date.year
+        defaults['month'] = tomorrow_date.month
+        defaults['day'] = tomorrow_date.day
 
     for key in defaults:
         if key != 'merid':
             defaults[key] = int(defaults[key])
-    if defaults['merid'].lower() == 'pm' and defaults['hour'] <= 12:
+
+    explicit_merid = match.get('merid')
+    if explicit_merid and explicit_merid.lower() == 'pm':
+        if defaults['hour'] < 12:
+            defaults['hour'] += 12
+    elif explicit_merid and explicit_merid.lower() == 'am':
+        if defaults['hour'] == 12:
+            defaults['hour'] = 0
+    elif not explicit_merid and meridiem_default == 'NONE' and defaults['hour'] < now.hour:
         defaults['hour'] += 12
-    elif defaults['merid'] == 'NONE' and defaults['hour'] < now.hour:
-        defaults['hour'] += 12
+
     if defaults['hour'] >= 24:
         defaults['day'] += int(defaults['hour'] // 24)
         defaults['hour'] %= 24
@@ -105,7 +155,7 @@ def datetime_from_match(
     reminder_datetime = datetime(**defaults)
     if weekday and reminder_datetime <= now.replace(tzinfo=None):
         reminder_datetime += timedelta(weeks=1)
-    return reminder_datetime, bool(weekday)
+    return reminder_datetime, bool(weekday or tomorrow)
 
 
 def localize_datetime(user_timezone: Any, value: datetime) -> datetime:

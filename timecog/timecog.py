@@ -1,12 +1,12 @@
 import asyncio
 import logging
-import re
 from datetime import datetime, timedelta
 from io import BytesIO
 from typing import Any, Optional, Tuple
 
 import discord
 import pytz
+from dateutil.relativedelta import relativedelta
 from discord import User
 from redbot.core import Config, checks, commands
 from redbot.core.bot import Red
@@ -113,10 +113,14 @@ class TimeCog(commands.Cog):
         user_timezone, set_tz = await self.get_timezone(ctx.author)
 
         for pattern in TIME_AT_PATTERNS:
-            match = pattern.search(timestr)
-            if not match or re.match(r"\d+ [^ap][^m]", timestr, re.IGNORECASE):
+            match = pattern.match(timestr)
+            if not match:
                 continue
-            match = match.groupdict()
+            match_dict = match.groupdict()
+            text = timestr[match.end():].strip()
+            if len(text) >= 2 and text.startswith('"') and text.endswith('"'):
+                text = text[1:-1]
+            text = text or None
 
             if not set_tz:
                 await ctx.send(
@@ -125,17 +129,20 @@ class TimeCog(commands.Cog):
 
             now = datetime.now(tz=user_timezone)
             try:
-                parsed_datetime = datetime_from_match(match, now, 'AM')
+                parsed_datetime = datetime_from_match(match_dict, now, 'AM')
                 if parsed_datetime is None:
                     continue
                 reminder_datetime, weekday = parsed_datetime
-                rmtime = localize_datetime(user_timezone, reminder_datetime)
             except ValueError as e:
                 await ctx.send(inline(str(e).capitalize()))
                 return
-            text = match['input']
-            if not weekday and rmtime < now:
-                rmtime += timedelta(days=1)
+            if not weekday and reminder_datetime < now.replace(tzinfo=None):
+                has_date = bool(match_dict.get('month') or match_dict.get('month_name'))
+                if has_date and not match_dict.get('year'):
+                    reminder_datetime += relativedelta(years=1)
+                else:
+                    reminder_datetime += timedelta(days=1)
+            rmtime = localize_datetime(user_timezone, reminder_datetime)
             rmtime = rmtime.astimezone(pytz.utc).replace(tzinfo=None)
             break
         else:
