@@ -154,7 +154,7 @@ class TimeCog(commands.Cog):
             rmtime = utcnow()
             try:
                 rmtime += tin2tdelta(tinstrs)
-            except OverflowError:
+            except (OverflowError, ValueError):
                 raise commands.UserFeedbackCheckFailure(
                     inline("That's way too far in the future!  Please keep it in your lifespan!"))
 
@@ -181,7 +181,10 @@ class TimeCog(commands.Cog):
         )
 
     async def _add_reminder(self, ctx, timestr, channel_id, response_prefix):
-        rmtime, text = await self.remindme_parse(ctx, timestr)
+        parsed = await self.remindme_parse(ctx, timestr)
+        if parsed is None:
+            return
+        rmtime, text = parsed
         if text is None:
             if ctx.message.reference is None:
                 return await ctx.send_help()
@@ -321,7 +324,7 @@ class TimeCog(commands.Cog):
                 else:
                     await ctx.send_help()
                 return
-            tinstart, tinstrs, reminder = match.groups()
+            tinstrs, tinstart, reminder = match.groups()
             if reminder is None:
                 if ctx.message.reference is None:
                     return await ctx.send_help()
@@ -611,7 +614,7 @@ class TimeCog(commands.Cog):
             rmtime = utcnow()
             try:
                 rmtime += tin2tdelta(tinstrs)
-            except OverflowError:
+            except (OverflowError, ValueError):
                 raise commands.UserFeedbackCheckFailure(
                     inline("That's way too far in the future! Please keep it in your lifespan!"))
 
