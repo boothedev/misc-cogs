@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from typing import ClassVar, Dict, Optional
+from redbot.core.utils.chat_formatting import bold, italics
 
 
 @dataclass(frozen=True)
@@ -23,9 +24,9 @@ class Action:
     def label(self) -> str:
         text = "[{}]".format(self.name)
         if self.italic:
-            text = "*{}*".format(text)
+            text = italics(text)
         if self.bold:
-            text = "**{}**".format(text)
+            text = bold(text)
         return text
 
     @classmethod
