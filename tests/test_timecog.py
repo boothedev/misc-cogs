@@ -363,6 +363,32 @@ class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(schedules['weekly']['message'], 'something')
 
+    async def test_schedule_delay_forms_use_delay_as_start(self):
+        for text in ('1d in 3 minutes something', '1d starting in 3 minutes something'):
+            with self.subTest(text=text):
+                schedules = {}
+                schedule_config = SimpleNamespace(schedules=lambda: async_context(schedules))
+                self.cog.config = SimpleNamespace(guild=Mock(return_value=schedule_config))
+                self.ctx.guild = object()
+                self.ctx.channel = SimpleNamespace(id=789)
+                self.ctx.message = SimpleNamespace(reference=None)
+                sent_message = SimpleNamespace(delete=AsyncMock())
+                self.ctx.send = AsyncMock(return_value=sent_message)
+
+                with patch.object(timecog, 'utcnow', return_value=FROZEN_NOW_UTC), patch.object(
+                    timecog.asyncio, 'sleep', new=AsyncMock()
+                ):
+                    await timecog.TimeCog.schedule.callback(
+                        self.cog, self.ctx, name='weekly', text=text
+                    )
+
+                self.assertEqual(schedules['weekly']['interval'], 86400)
+                self.assertEqual(
+                    schedules['weekly']['start'],
+                    (FROZEN_NOW_UTC + timedelta(minutes=3)).timestamp(),
+                )
+                self.assertEqual(schedules['weekly']['message'], 'something')
+
     async def test_get_timezone_defaults_to_utc_without_preferences_cog(self):
         self.cog.bot = SimpleNamespace(get_cog=Mock(return_value=None))
 

@@ -308,23 +308,23 @@ class TimeCog(commands.Cog):
         [p]schedule name 1d Do something!
         [p]schedule name 5 hours Do something!
         """
-        match = TIME_IN_PATTERN.search(text)
+        match = START_DELAY_PATTERN.search(text)
         if match:
-            tinstart = "now"
-            tinstrs, reminder = match.groups()
+            tinstrs, tinstart, reminder = match.groups()
             if reminder is None:
                 if ctx.message.reference is None:
                     return await ctx.send_help()
                 reminder = ctx.message.reference.resolved.content
         else:
-            match = START_DELAY_PATTERN.search(text)
+            match = TIME_IN_PATTERN.search(text)
             if not match:
                 if name.isdigit() or TIME_IN_PATTERN.search(name + " ."):
                     await ctx.send("Invalid interval.  Remember to put 'name' as the first argument.")
                 else:
                     await ctx.send_help()
                 return
-            tinstrs, tinstart, reminder = match.groups()
+            tinstart = "now"
+            tinstrs, reminder = match.groups()
             if reminder is None:
                 if ctx.message.reference is None:
                     return await ctx.send_help()
