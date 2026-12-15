@@ -51,6 +51,8 @@ class LogComponent:
 
 
 class LogOutput:
+    # Discord Components V2 limits per message: 4000 total display characters
+    # across all text displays and 40 total components.
     MAX_PAGE_LEN: ClassVar[int] = 4000
     MAX_COMPONENTS: ClassVar[int] = 40
     METADATA_COLUMNS: ClassVar[Tuple[str, ...]] = (
