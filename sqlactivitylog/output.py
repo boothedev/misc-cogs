@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 from typing import ClassVar, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+
+import discord
 from redbot.core.utils.chat_formatting import bold, italics
 
 
@@ -34,8 +36,8 @@ class Action:
         return cls._presets.get(name, cls(name))
 
 
-Action.EDIT = Action("EDIT", color=0xFEE750)
-Action.DELETE = Action("DELETE", color=0xED4245)
+Action.EDIT = Action("EDIT", color=discord.Color.yellow().value)
+Action.DELETE = Action("DELETE", color=discord.Color.brand_red().value)
 Action._presets = {"EDIT": Action.EDIT, "DELETE": Action.DELETE}
 
 
