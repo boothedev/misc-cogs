@@ -159,6 +159,9 @@ class TimeCog(commands.Cog):
 
         if rmtime < (utcnow() - timedelta(seconds=1)):
             raise commands.UserFeedbackCheckFailure(inline("You can't set a reminder in the past!  If only..."))
+        if rmtime > (utcnow() + relativedelta(years=2)):
+            raise commands.UserFeedbackCheckFailure(
+                inline("That's more than 2 years in the future!  Please keep it within 2 years."))
 
         return rmtime, text
 
