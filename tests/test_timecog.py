@@ -52,23 +52,124 @@ class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reminder_time, datetime(2026, 12, 10, 6, 30))
         self.assertEqual(text, 'Check this!')
 
+    async def test_weekday_clock_formats_are_all_supported(self):
+        for timestr in (
+            'wednesday 10:30pm Check this!',
+            'wednesday 10:30PM Check this!',
+            'wednesday 10:30 pm Check this!',
+            'wednesday 10:30 PM Check this!',
+        ):
+            reminder_time, text = await self.parse(timestr)
+            self.assertEqual(reminder_time, datetime(2026, 12, 10, 6, 30))
+            self.assertEqual(text, 'Check this!')
+
     async def test_same_weekday_rolls_forward_when_time_has_passed(self):
-        reminder_time, text = await self.parse('monday 11:00am Do something!')
+        reminder_time, text = await self.parse('monday 11:00AM Do something!')
 
         self.assertEqual(reminder_time, datetime(2026, 12, 14, 19, 0))
         self.assertEqual(text, 'Do something!')
 
     async def test_same_weekday_uses_today_when_time_is_still_upcoming(self):
-        reminder_time, text = await self.parse('monday 1:00pm Do something!')
+        reminder_time, text = await self.parse('monday 1:00 PM Do something!')
 
         self.assertEqual(reminder_time, datetime(2026, 12, 7, 21, 0))
         self.assertEqual(text, 'Do something!')
 
     async def test_weekday_without_note_returns_none_for_reply_handling(self):
-        reminder_time, text = await self.parse('friday 9:15am')
+        reminder_time, text = await self.parse('friday 9:15 am')
 
         self.assertEqual(reminder_time, datetime(2026, 12, 11, 17, 15))
         self.assertIsNone(text)
+
+    async def test_weekday_without_time_parses_text(self):
+        reminder_time, text = await self.parse('monday do something')
+
+        self.assertEqual(reminder_time, datetime(2026, 12, 14, 20, 0))
+        self.assertEqual(text, 'do something')
+
+    async def test_weekday_with_numeric_text_keeps_text(self):
+        reminder_time, text = await self.parse('monday 2 dozen eggs')
+
+        self.assertEqual(reminder_time, datetime(2026, 12, 14, 20, 0))
+        self.assertEqual(text, '2 dozen eggs')
+
+    async def test_weekday_time_keeps_trailing_time_as_text(self):
+        reminder_time, text = await self.parse('monday 2pm 4pm soccer game')
+
+        self.assertEqual(reminder_time, datetime(2026, 12, 7, 22, 0))
+        self.assertEqual(text, '4pm soccer game')
+
+    async def test_absolute_date_without_time_parses_text(self):
+        reminder_time, text = await self.parse("2027-01-01 Don't forget the event on wednesday")
+
+        self.assertEqual(reminder_time, datetime(2027, 1, 1, 20, 0))
+        self.assertEqual(text, "Don't forget the event on wednesday")
+
+    async def test_tomorrow_keeps_date_in_text(self):
+        reminder_time, text = await self.parse('tomorrow 2027-01-01 is the new year!')
+
+        self.assertEqual(reminder_time, datetime(2026, 12, 8, 20, 0))
+        self.assertEqual(text, '2027-01-01 is the new year!')
+
+    async def test_month_name_parses(self):
+        reminder_time, text = await self.parse('december 11 do something')
+
+        self.assertEqual(reminder_time, datetime(2026, 12, 11, 20, 0))
+        self.assertEqual(text, 'do something')
+
+    async def test_month_name_abbreviation_parses(self):
+        reminder_time, text = await self.parse('dec 11 do something')
+
+        self.assertEqual(reminder_time, datetime(2026, 12, 11, 20, 0))
+        self.assertEqual(text, 'do something')
+
+    async def test_all_month_names_parse(self):
+        for month in (
+            'january', 'february', 'march', 'april', 'may', 'june', 'july',
+            'august', 'september', 'sept', 'october', 'november', 'december',
+        ):
+            reminder_time, text = await self.parse('{} 15 do something'.format(month))
+            self.assertIsNotNone(reminder_time)
+            self.assertEqual(text, 'do something')
+
+    async def test_relative_duration_days(self):
+        reminder_time, text = await self.parse('5 days do something')
+
+        self.assertEqual(reminder_time, datetime(2026, 12, 12, 20, 0))
+        self.assertEqual(text, 'do something')
+
+    async def test_relative_duration_abbreviated_days(self):
+        reminder_time, text = await self.parse('5d do something')
+
+        self.assertEqual(reminder_time, datetime(2026, 12, 12, 20, 0))
+        self.assertEqual(text, 'do something')
+
+    async def test_relative_duration_weeks(self):
+        reminder_time, text = await self.parse('5w do something')
+
+        self.assertEqual(reminder_time, datetime(2027, 1, 11, 20, 0))
+        self.assertEqual(text, 'do something')
+
+    async def test_noon_and_midnight_are_explicit(self):
+        noon, noon_text = await self.parse('tuesday 12:00pm do something')
+        self.assertEqual(noon, datetime(2026, 12, 8, 20, 0))
+        self.assertEqual(noon_text, 'do something')
+
+        midnight, midnight_text = await self.parse('tuesday 12:00am do something')
+        self.assertEqual(midnight, datetime(2026, 12, 8, 8, 0))
+        self.assertEqual(midnight_text, 'do something')
+
+    async def test_omitted_year_past_date_rolls_to_next_year(self):
+        reminder_time, text = await self.parse('december 1 do something')
+
+        self.assertEqual(reminder_time, datetime(2027, 12, 1, 20, 0))
+        self.assertEqual(text, 'do something')
+
+    async def test_exactly_two_years_is_allowed(self):
+        reminder_time, text = await self.parse('2 years do something')
+
+        self.assertEqual(reminder_time, datetime(2028, 12, 7, 20, 0))
+        self.assertEqual(text, 'do something')
 
     async def test_fixed_offset_timezone_is_supported(self):
         fixed_timezone = timezone(timedelta(hours=5, minutes=30))
@@ -95,30 +196,6 @@ class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(reminder_time, datetime(2026, 12, 7, 20, 0) + timedelta(weeks=5))
         self.assertEqual(text, 'Relative format')
-
-    async def test_relative_duration_in_the_past_is_rejected(self):
-        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
-            await self.parse('-1 day Past reminder')
-
-    async def test_unparseable_input_is_rejected(self):
-        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
-            await self.parse('not a time')
-
-    async def test_invalid_calendar_date_sends_feedback(self):
-        result = await self.parse('2026-02-30 10:00 Invalid date')
-
-        self.assertIsNone(result)
-        self.ctx.send.assert_awaited_once()
-
-    async def test_absolute_reminder_requires_configured_timezone(self):
-        result = await self.parse('monday 11:00am Reminder', set_tz=False)
-
-        self.assertIsNone(result)
-        self.ctx.send.assert_awaited_once()
-
-    async def test_extremely_large_relative_duration_is_rejected(self):
-        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
-            await self.parse('999999999 days Too far')
 
     async def test_exact_datetime_uses_shared_timezone_parser(self):
         reminder_time = await self.parse_exact('2026-12-10 6:12pm')
@@ -153,7 +230,8 @@ class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
         self.ctx.channel = object()
 
         with patch.object(timecog, 'format_rm_time', return_value='at the right time'):
-            await self.cog._add_reminder(self.ctx, 'tomorrow Do it', 123, 'In this channel, I will tell you ')
+            await self.cog._add_reminder(self.ctx, 'tomorrow Do it', 123,
+                                         'In this channel, I will tell you ')
 
         self.assertEqual(reminders, [(datetime(2026, 12, 10).timestamp(), 'Do it', -1, 123)])
         self.ctx.send.assert_awaited_once_with('In this channel, I will tell you at the right time')
@@ -176,30 +254,6 @@ class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(updated)
         self.ctx.send.assert_awaited_once_with('There is no schedule with this name.')
-
-    async def test_schedule_interval_rejects_uppercase_units_as_before(self):
-        interval_command = timecog.TimeCog.schedule.get_command('interval')
-
-        await interval_command.callback(self.cog, self.ctx, name='weekly', interval_time='1D')
-
-        self.ctx.send.assert_awaited_once_with('Invalid interval.')
-
-    async def test_time_command_reports_invalid_timezone(self):
-        await timecog.TimeCog.time.callback(self.cog, self.ctx, tz='Not/A_Timezone')
-
-        self.ctx.send.assert_awaited_once_with('Failed to parse tz: Not/A_Timezone')
-
-    async def test_timeto_reports_invalid_timezone(self):
-        await timecog.TimeCog.timeto.callback(
-            self.cog, self.ctx, tz='Not/A_Timezone', timestr='also invalid'
-        )
-
-        self.ctx.send.assert_awaited_once_with('Failed to parse tz: Not/A_Timezone')
-
-    async def test_timeto_reports_invalid_time(self):
-        await timecog.TimeCog.timeto.callback(self.cog, self.ctx, tz='PST', timestr='not a time')
-
-        self.ctx.send.assert_awaited_once_with('Failed to parse argument: not a time')
 
     async def test_get_timezone_defaults_to_utc_without_preferences_cog(self):
         self.cog.bot = SimpleNamespace(get_cog=Mock(return_value=None))
@@ -259,16 +313,68 @@ class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
 
         reminder_loop.cancel.assert_called_once_with()
 
+    async def test_relative_duration_in_the_past_is_rejected(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            await self.parse('-1 day Past reminder')
+
+    async def test_unparseable_input_is_rejected(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            await self.parse('not a time')
+
+    async def test_invalid_calendar_date_sends_feedback(self):
+        result = await self.parse('2026-02-30 10:00 Invalid date')
+
+        self.assertIsNone(result)
+        self.ctx.send.assert_awaited_once()
+
+    async def test_absolute_reminder_requires_configured_timezone(self):
+        result = await self.parse('monday 11:00am Reminder', set_tz=False)
+
+        self.assertIsNone(result)
+        self.ctx.send.assert_awaited_once()
+
+    async def test_extremely_large_relative_duration_is_rejected(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            await self.parse('999999999 days Too far')
+
+    async def test_two_year_max_rejects_relative(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            await self.parse('3 years do something')
+
+    async def test_two_year_max_rejects_absolute(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            await self.parse('2030-01-01 do something')
+
+    async def test_schedule_interval_rejects_uppercase_units_as_before(self):
+        interval_command = timecog.TimeCog.schedule.get_command('interval')
+
+        await interval_command.callback(self.cog, self.ctx, name='weekly', interval_time='1D')
+
+        self.ctx.send.assert_awaited_once_with('Invalid interval.')
+
+    async def test_time_command_reports_invalid_timezone(self):
+        await timecog.TimeCog.time.callback(self.cog, self.ctx, tz='Not/A_Timezone')
+
+        self.ctx.send.assert_awaited_once_with('Failed to parse tz: Not/A_Timezone')
+
+    async def test_timeto_reports_invalid_timezone(self):
+        await timecog.TimeCog.timeto.callback(
+            self.cog, self.ctx, tz='Not/A_Timezone', timestr='also invalid'
+        )
+
+        self.ctx.send.assert_awaited_once_with('Failed to parse tz: Not/A_Timezone')
+
+    async def test_timeto_reports_invalid_time(self):
+        await timecog.TimeCog.timeto.callback(self.cog, self.ctx, tz='PST', timestr='not a time')
+
+        self.ctx.send.assert_awaited_once_with('Failed to parse argument: not a time')
+
 
 class TimeUtilityTests(unittest.TestCase):
     def test_timestr_to_time_accepts_supported_clock_formats(self):
         self.assertEqual(time_utils.timestr_to_time('18:30').tm_hour, 18)
         self.assertEqual(time_utils.timestr_to_time('6:30pm').tm_hour, 18)
         self.assertEqual(time_utils.timestr_to_time('6pm').tm_hour, 18)
-
-    def test_timestr_to_time_rejects_invalid_values(self):
-        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
-            time_utils.timestr_to_time('25:90')
 
     def test_timezone_parser_supports_aliases_and_utc_offsets(self):
         self.assertEqual(time_utils.tzstr_to_tz('PST').zone, 'America/Los_Angeles')
@@ -277,15 +383,17 @@ class TimeUtilityTests(unittest.TestCase):
             timedelta(hours=5),
         )
 
+    def test_timezone_parser_supports_gmt_bst_cet_aliases(self):
+        self.assertEqual(time_utils.tzstr_to_tz('GMT').zone, 'GMT')
+        self.assertEqual(time_utils.tzstr_to_tz('BST').zone, 'Europe/London')
+        self.assertEqual(time_utils.tzstr_to_tz('CET').zone, 'Europe/Paris')
+        self.assertEqual(time_utils.tzstr_to_tz('CEST').zone, 'Europe/Paris')
+
     def test_duration_parser_combines_units(self):
         self.assertEqual(
             time_utils.tin2tdelta('1 day 2 hours 30 minutes'),
             timedelta(days=1, hours=2, minutes=30),
         )
-
-    def test_duration_parser_rejects_seconds(self):
-        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
-            time_utils.tin2tdelta('5 seconds')
 
     def test_utcnow_returns_a_naive_utc_datetime(self):
         with patch.object(time_utils, 'datetime', FrozenDateTime):
@@ -318,6 +426,14 @@ class TimeUtilityTests(unittest.TestCase):
             result = time_utils.format_rm_time(object(), reminder_time, 'Task', user_timezone, True)
 
         self.assertIn("'Task' on Monday, Dec 7, 2026 at 12:00 PM PST", result)
+
+    def test_timestr_to_time_rejects_invalid_values(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            time_utils.timestr_to_time('25:90')
+
+    def test_duration_parser_rejects_seconds(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            time_utils.tin2tdelta('5 seconds')
 
 
 if __name__ == '__main__':
