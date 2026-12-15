@@ -210,6 +210,12 @@ def tzstr_to_tz(tzstr: str) -> Any:
         return pytz.timezone('Japan')
     if tzstr in ('NA', 'US'):
         return timezone(timedelta(hours=-8))
+    if tzstr == 'GMT':
+        return pytz.timezone('GMT')
+    if tzstr == 'BST':
+        return pytz.timezone('Europe/London')
+    if tzstr in ('CET', 'CEST'):
+        return pytz.timezone('Europe/Paris')
     if tzstr in TZ_LOOKUP:
         return TZ_LOOKUP[tzstr]
     if match := re.match(r"^UTC([-+]\d+)$", tzstr):
