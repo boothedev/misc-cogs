@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import ClassVar, Dict, Optional
+from typing import ClassVar, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 from redbot.core.utils.chat_formatting import bold, italics
 
 
@@ -51,9 +51,9 @@ class LogComponent:
 
 
 class LogOutput:
-    MAX_PAGE_LEN = 4000
-    MAX_COMPONENTS = 40
-    METADATA_COLUMNS = (
+    MAX_PAGE_LEN: ClassVar[int] = 4000
+    MAX_COMPONENTS: ClassVar[int] = 40
+    METADATA_COLUMNS: ClassVar[Tuple[str, ...]] = (
         "msg_type",
         "server_id",
         "channel_id",
@@ -61,7 +61,9 @@ class LogOutput:
         "timestamp",
     )
 
-    def format_entry(self, output_values, action=None) -> LogComponent:
+    def format_entry(
+        self, output_values: Mapping[str, str], action: Optional[Action] = None
+    ) -> LogComponent:
         first_line = " • ".join(
             output_values[column]
             for column in self.METADATA_COLUMNS
@@ -78,18 +80,20 @@ class LogOutput:
         )
         return LogComponent(text or " ", action)
 
-    def pages_to_text(self, pages) -> str:
+    def pages_to_text(self, pages: Sequence[Sequence[LogComponent]]) -> str:
         return "\n".join(
             component.text for page in pages for component in page
         )
 
-    def paginate(self, entries, header=None):
-        pages = []
-        page = []
-        page_length = 0
-        component_count = 0
+    def paginate(
+        self, entries: Iterable[LogComponent], header: Optional[str] = None
+    ) -> List[List[LogComponent]]:
+        pages: List[List[LogComponent]] = []
+        page: List[LogComponent] = []
+        page_length: int = 0
+        component_count: int = 0
 
-        def finish_page():
+        def finish_page() -> None:
             nonlocal page, page_length, component_count
             if page:
                 pages.append(page)
