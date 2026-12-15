@@ -9,25 +9,50 @@ import pytz
 from timecog import time_utils, timecog
 
 
+# Frozen instant: Monday noon in Pacific Standard Time (PST, UTC-8 in December).
+# Local wall-clock time is 2026-12-07 12:00; the equivalent UTC instant is
+# 2026-12-07 20:00. Parser results are returned as naive UTC datetimes.
+USER_TIMEZONE = pytz.timezone('America/Los_Angeles')
+FROZEN_NOW_LOCAL = datetime(2026, 12, 7, 12, 0)
+FROZEN_NOW_UTC = datetime(2026, 12, 7, 20, 0)
+
+
 @asynccontextmanager
 async def async_context(value):
     yield value
 
 
+def local_to_utc(year, month, day, hour, minute, tz=USER_TIMEZONE):
+    """Convert a local wall-clock time in tz to the naive UTC parser result."""
+    local = datetime(year, month, day, hour, minute)
+    if hasattr(tz, 'localize'):
+        aware = tz.localize(local)
+    else:
+        aware = local.replace(tzinfo=tz)
+    return aware.astimezone(pytz.UTC).replace(tzinfo=None)
+
+
 class FrozenDateTime(datetime):
+    """Pin now() to the frozen Monday noon instant used by these tests.
+
+    For timezone.utc it returns 2026-12-07 20:00 UTC. Otherwise it returns
+    2026-12-07 12:00 local time, supporting pytz zones via localize() and
+    fixed-offset datetime.timezone objects via replace(). With tz=None it
+    returns the naive local datetime.
+    """
+
     @classmethod
     def now(cls, tz=None):
         if tz is timezone.utc:
-            return datetime(2026, 12, 7, 20, 0, tzinfo=timezone.utc)
-        value = datetime(2026, 12, 7, 12, 0)
+            return FROZEN_NOW_UTC.replace(tzinfo=timezone.utc)
         if hasattr(tz, 'localize'):
-            return tz.localize(value)
-        return value.replace(tzinfo=tz)
+            return tz.localize(FROZEN_NOW_LOCAL)
+        return FROZEN_NOW_LOCAL.replace(tzinfo=tz)
 
 
 class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.timezone = pytz.timezone('America/Los_Angeles')
+        self.timezone = USER_TIMEZONE
         self.cog = object.__new__(timecog.TimeCog)
         self.cog.get_timezone = AsyncMock(return_value=(self.timezone, True))
         self.ctx = SimpleNamespace(author=object(), prefix='!', send=AsyncMock())
@@ -49,7 +74,7 @@ class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
     async def test_weekday_reminder_uses_user_timezone(self):
         reminder_time, text = await self.parse('wednesday 10:30pm Check this!')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 10, 6, 30))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 9, 22, 30))
         self.assertEqual(text, 'Check this!')
 
     async def test_weekday_clock_formats_are_all_supported(self):
@@ -60,91 +85,91 @@ class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
             'wednesday 10:30 PM Check this!',
         ):
             reminder_time, text = await self.parse(timestr)
-            self.assertEqual(reminder_time, datetime(2026, 12, 10, 6, 30))
+            self.assertEqual(reminder_time, local_to_utc(2026, 12, 9, 22, 30))
             self.assertEqual(text, 'Check this!')
 
     async def test_same_weekday_rolls_forward_when_time_has_passed(self):
         reminder_time, text = await self.parse('monday 11:00AM Do something!')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 14, 19, 0))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 14, 11, 0))
         self.assertEqual(text, 'Do something!')
 
     async def test_same_weekday_uses_today_when_time_is_still_upcoming(self):
         reminder_time, text = await self.parse('monday 1:00 PM Do something!')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 7, 21, 0))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 7, 13, 0))
         self.assertEqual(text, 'Do something!')
 
     async def test_weekday_without_note_returns_none_for_reply_handling(self):
         reminder_time, text = await self.parse('friday 9:15 am')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 11, 17, 15))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 11, 9, 15))
         self.assertIsNone(text)
 
     async def test_weekday_without_time_parses_text(self):
         reminder_time, text = await self.parse('monday do something')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 14, 20, 0))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 14, 12, 0))
         self.assertEqual(text, 'do something')
 
     async def test_weekday_alone_parses(self):
         reminder_time, text = await self.parse('monday')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 14, 20, 0))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 14, 12, 0))
         self.assertIsNone(text)
 
     async def test_weekday_with_numeric_text_keeps_text(self):
         reminder_time, text = await self.parse('monday 2 dozen eggs')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 14, 20, 0))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 14, 12, 0))
         self.assertEqual(text, '2 dozen eggs')
 
     async def test_weekday_with_am_prefix_word_keeps_text(self):
         reminder_time, text = await self.parse('monday 2 amber creatures')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 14, 20, 0))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 14, 12, 0))
         self.assertEqual(text, '2 amber creatures')
 
     async def test_weekday_time_keeps_trailing_time_as_text(self):
         reminder_time, text = await self.parse('monday 2pm 4pm soccer game')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 7, 22, 0))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 7, 14, 0))
         self.assertEqual(text, '4pm soccer game')
 
     async def test_absolute_date_without_time_parses_text(self):
         reminder_time, text = await self.parse("2027-01-01 Don't forget the event on wednesday")
 
-        self.assertEqual(reminder_time, datetime(2027, 1, 1, 20, 0))
+        self.assertEqual(reminder_time, local_to_utc(2027, 1, 1, 12, 0))
         self.assertEqual(text, "Don't forget the event on wednesday")
 
     async def test_absolute_date_alone_parses(self):
         reminder_time, text = await self.parse('2027-01-01')
 
-        self.assertEqual(reminder_time, datetime(2027, 1, 1, 20, 0))
+        self.assertEqual(reminder_time, local_to_utc(2027, 1, 1, 12, 0))
         self.assertIsNone(text)
 
     async def test_tomorrow_keeps_date_in_text(self):
         reminder_time, text = await self.parse('tomorrow 2027-01-01 is the new year!')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 8, 20, 0))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 8, 12, 0))
         self.assertEqual(text, '2027-01-01 is the new year!')
 
     async def test_tomorrow_alone_parses(self):
         reminder_time, text = await self.parse('tomorrow')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 8, 20, 0))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 8, 12, 0))
         self.assertIsNone(text)
 
     async def test_month_name_parses(self):
         reminder_time, text = await self.parse('december 11 do something')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 11, 20, 0))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 11, 12, 0))
         self.assertEqual(text, 'do something')
 
     async def test_month_name_abbreviation_parses(self):
         reminder_time, text = await self.parse('dec 11 do something')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 11, 20, 0))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 11, 12, 0))
         self.assertEqual(text, 'do something')
 
     async def test_all_month_names_parse(self):
@@ -159,47 +184,47 @@ class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
     async def test_relative_duration_days(self):
         reminder_time, text = await self.parse('5 days do something')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 12, 20, 0))
+        self.assertEqual(reminder_time, FROZEN_NOW_UTC + timedelta(days=5))
         self.assertEqual(text, 'do something')
 
     async def test_relative_duration_parses_without_configured_timezone(self):
         reminder_time, text = await self.parse('5 days do something', set_tz=False)
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 12, 20, 0))
+        self.assertEqual(reminder_time, FROZEN_NOW_UTC + timedelta(days=5))
         self.assertEqual(text, 'do something')
         self.ctx.send.assert_not_awaited()
 
     async def test_relative_duration_abbreviated_days(self):
         reminder_time, text = await self.parse('5d do something')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 12, 20, 0))
+        self.assertEqual(reminder_time, FROZEN_NOW_UTC + timedelta(days=5))
         self.assertEqual(text, 'do something')
 
     async def test_relative_duration_weeks(self):
         reminder_time, text = await self.parse('5w do something')
 
-        self.assertEqual(reminder_time, datetime(2027, 1, 11, 20, 0))
+        self.assertEqual(reminder_time, FROZEN_NOW_UTC + timedelta(weeks=5))
         self.assertEqual(text, 'do something')
 
     async def test_noon_and_midnight_are_explicit(self):
         noon, noon_text = await self.parse('tuesday 12:00pm do something')
-        self.assertEqual(noon, datetime(2026, 12, 8, 20, 0))
+        self.assertEqual(noon, local_to_utc(2026, 12, 8, 12, 0))
         self.assertEqual(noon_text, 'do something')
 
         midnight, midnight_text = await self.parse('tuesday 12:00am do something')
-        self.assertEqual(midnight, datetime(2026, 12, 8, 8, 0))
+        self.assertEqual(midnight, local_to_utc(2026, 12, 8, 0, 0))
         self.assertEqual(midnight_text, 'do something')
 
     async def test_omitted_year_past_date_rolls_to_next_year(self):
         reminder_time, text = await self.parse('december 1 do something')
 
-        self.assertEqual(reminder_time, datetime(2027, 12, 1, 20, 0))
+        self.assertEqual(reminder_time, local_to_utc(2027, 12, 1, 12, 0))
         self.assertEqual(text, 'do something')
 
     async def test_exactly_two_years_is_allowed(self):
         reminder_time, text = await self.parse('2 years do something')
 
-        self.assertEqual(reminder_time, datetime(2028, 12, 7, 20, 0))
+        self.assertEqual(reminder_time, local_to_utc(2028, 12, 7, 12, 0))
         self.assertEqual(text, 'do something')
 
     async def test_fixed_offset_timezone_is_supported(self):
@@ -207,48 +232,53 @@ class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
 
         reminder_time, text = await self.parse('friday 9:15am Note', tz=fixed_timezone)
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 11, 3, 45))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 11, 9, 15, tz=fixed_timezone))
         self.assertEqual(text, 'Note')
 
     async def test_existing_absolute_datetime_format_is_preserved(self):
         reminder_time, text = await self.parse('2026-12-10 06:12 Existing format')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 10, 14, 12))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 10, 6, 12))
         self.assertEqual(text, 'Existing format')
 
     async def test_clock_time_in_past_rolls_to_tomorrow(self):
         reminder_time, text = await self.parse('10:30 AM Existing clock format')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 8, 18, 30))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 8, 10, 30))
         self.assertEqual(text, 'Existing clock format')
 
     async def test_relative_duration_format_is_preserved(self):
         reminder_time, text = await self.parse('5 weeks Relative format')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 7, 20, 0) + timedelta(weeks=5))
+        self.assertEqual(reminder_time, FROZEN_NOW_UTC + timedelta(weeks=5))
         self.assertEqual(text, 'Relative format')
 
     async def test_exact_datetime_uses_shared_timezone_parser(self):
         reminder_time = await self.parse_exact('2026-12-10 6:12pm')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 11, 2, 12))
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 10, 18, 12))
 
-    async def test_exact_time_without_meridiem_uses_next_occurrence(self):
+    async def test_exact_time_without_meridiem_is_assumed_pm_when_hour_has_passed(self):
+        """At noon, bare '6:12' resolves to 18:12 local today (PM default)."""
         reminder_time = await self.parse_exact('6:12')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 8, 2, 12))
+        # 18:12 PST on Dec 7 is 02:12 UTC on Dec 8, crossing midnight UTC.
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 7, 18, 12))
 
     async def test_exact_time_normalizes_hours_over_24(self):
         reminder_time = await self.parse_exact('25:00')
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 8, 9, 0))
+        # 25:00 wraps to 01:00 local the next day (Dec 8 PST -> 09:00 UTC).
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 8, 1, 0))
 
     async def test_exact_parser_supports_fixed_offset_timezones(self):
         fixed_timezone = timezone(timedelta(hours=5, minutes=30))
 
         reminder_time = await self.parse_exact('2026-12-10 6:12pm', tz=fixed_timezone)
 
-        self.assertEqual(reminder_time, datetime(2026, 12, 10, 12, 42))
+        self.assertEqual(
+            reminder_time, local_to_utc(2026, 12, 10, 18, 12, tz=fixed_timezone)
+        )
 
     async def test_shared_reminder_storage_preserves_channel_and_confirmation(self):
         reminders = []
@@ -432,7 +462,7 @@ class TimeUtilityTests(unittest.TestCase):
 
     def test_utcnow_returns_a_naive_utc_datetime(self):
         with patch.object(time_utils, 'datetime', FrozenDateTime):
-            self.assertEqual(time_utils.utcnow(), datetime(2026, 12, 7, 20, 0))
+            self.assertEqual(time_utils.utcnow(), FROZEN_NOW_UTC)
 
     def test_duration_formatters_cover_short_and_long_values(self):
         self.assertEqual(time_utils.fmt_hrs_mins(3661), '1hrs 1mins')
@@ -448,16 +478,16 @@ class TimeUtilityTests(unittest.TestCase):
         self.assertEqual(timezone_name, 'PST (PDT)')
 
     def test_reminder_format_hides_timezone_when_requested(self):
-        reminder_time = datetime(2026, 12, 7, 21, 0)
-        with patch.object(time_utils, 'utcnow', return_value=datetime(2026, 12, 7, 20, 0)):
+        reminder_time = FROZEN_NOW_UTC + timedelta(hours=1)
+        with patch.object(time_utils, 'utcnow', return_value=FROZEN_NOW_UTC):
             result = time_utils.format_rm_time(object(), reminder_time, 'Task', pytz.UTC, False)
 
         self.assertEqual(result, "'Task' (1 hr from now)")
 
     def test_reminder_format_includes_local_time_when_visible(self):
-        reminder_time = datetime(2026, 12, 7, 20, 0)
-        user_timezone = pytz.timezone('America/Los_Angeles')
-        with patch.object(time_utils, 'utcnow', return_value=datetime(2026, 12, 7, 20, 0)):
+        reminder_time = FROZEN_NOW_UTC
+        user_timezone = USER_TIMEZONE
+        with patch.object(time_utils, 'utcnow', return_value=FROZEN_NOW_UTC):
             result = time_utils.format_rm_time(object(), reminder_time, 'Task', user_timezone, True)
 
         self.assertIn("'Task' on Monday, Dec 7, 2026 at 12:00 PM PST", result)
