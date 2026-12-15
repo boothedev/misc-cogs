@@ -28,6 +28,7 @@ from .time_utils import (
     format_rm_time,
     localize_datetime,
     tin2tdelta,
+    tin2tdelta_seconds,
     timestr_to_time,
     tzstr_to_tz,
     utcnow,
@@ -91,13 +92,16 @@ class TimeCog(commands.Cog):
 
     async def restart_loop(self):
         while True:
-            await asyncio.sleep(60 * 60)
-            if self._reminder_loop.done():
-                logger.info("Refreshing TimeCog loop...")
-                error = self._reminder_loop.exception()
-                if error is not None:
-                    logger.error("Exception in TimeCog loop: {!r}".format(error))
-                self._reminder_loop = self.bot.loop.create_task(self.reminderloop())
+            try:
+                await asyncio.sleep(60 * 60)
+                if self._reminder_loop.done():
+                    logger.info("Refreshing TimeCog loop...")
+                    error = self._reminder_loop.exception()
+                    if error is not None:
+                        logger.error("Exception in TimeCog loop: {!r}".format(error))
+                    self._reminder_loop = self.bot.loop.create_task(self.reminderloop())
+            except Exception:
+                pass
 
     async def remindme_parse(self, ctx, timestr):
         """Reminds you to do something at a specified time
@@ -139,8 +143,10 @@ class TimeCog(commands.Cog):
 
             if not weekday and reminder_datetime < now.replace(tzinfo=None):
                 has_date = bool(match_dict.get('month') or match_dict.get('month_name'))
-                if has_date and not match_dict.get('year'):
-                    reminder_datetime += relativedelta(years=1)
+                has_year = bool(match_dict.get('year') or match_dict.get('year2'))
+                if has_date and not has_year:
+                    if reminder_datetime.date() < now.date():
+                        reminder_datetime += relativedelta(years=1)
                 else:
                     reminder_datetime += timedelta(days=1)
             rmtime = localize_datetime(user_timezone, reminder_datetime)
@@ -186,9 +192,9 @@ class TimeCog(commands.Cog):
             return
         rmtime, text = parsed
         if text is None:
-            if ctx.message.reference is None:
+            text = self._resolve_reminder_text(ctx, None)
+            if text is None:
                 return await ctx.send_help()
-            text = ctx.message.reference.resolved.content
         user_timezone, set_tz = await self.get_timezone(ctx.author)
         user_show_tz = await self.config.user(ctx.author).show_tz()
 
@@ -200,6 +206,15 @@ class TimeCog(commands.Cog):
             response += '. Configure your personal timezone with `{0.prefix}pref timezone` for accurate times.'.format(
                 ctx)
         await ctx.send(response)
+
+    def _resolve_reminder_text(self, ctx, reminder):
+        """Return reminder text, falling back to the replied-to message's content."""
+        if reminder is not None:
+            return reminder
+        reference = ctx.message.reference
+        if reference is None or reference.resolved is None:
+            return None
+        return reference.resolved.content
 
     @remindme.command(hidden=True)
     async def now(self, ctx, *, reminder):
@@ -217,9 +232,9 @@ class TimeCog(commands.Cog):
         if match:
             tinstrs, tinstart, reminder = match.groups()
             if reminder is None:
-                if ctx.message.reference is None:
+                reminder = self._resolve_reminder_text(ctx, None)
+                if reminder is None:
                     return await ctx.send_help()
-                reminder = ctx.message.reference.resolved.content
         else:
             match = TIME_IN_PATTERN.search(text)
             if not match:
@@ -227,18 +242,30 @@ class TimeCog(commands.Cog):
                 return
             tinstart = "now"
             tinstrs, reminder = match.groups()
-        start = (utcnow() + tin2tdelta(tinstart)).timestamp()
+            if reminder is None:
+                reminder = self._resolve_reminder_text(ctx, None)
+                if reminder is None:
+                    return await ctx.send_help()
+        now = utcnow()
+        try:
+            start_dt = now + tin2tdelta(tinstart)
+        except (OverflowError, ValueError):
+            raise commands.UserFeedbackCheckFailure(
+                inline("That's way too far in the future! Please keep it in your lifespan!"))
+        if start_dt < now:
+            raise commands.UserFeedbackCheckFailure(inline("Start delay can't be negative."))
+        interval = tin2tdelta_seconds(tinstrs)
         async with self.config.user(ctx.author).reminders() as rms:
-            rms.append((start, reminder, tin2tdelta(tinstrs).total_seconds(), 0))
+            rms.append((start_dt.timestamp(), reminder, interval, 0))
         user_show_tz = await self.config.user(ctx.author).show_tz()
         await ctx.send("I will tell you {} and every {} seconds after that."
                        "".format(format_rm_time(
             ctx.channel,
-            utcnow() + tin2tdelta(tinstart),
+            start_dt,
             reminder,
             (await self.get_timezone(ctx.author))[0],
             user_show_tz),
-            tin2tdelta(tinstrs).total_seconds()))
+            interval))
 
     @remindme.command(aliases=["list"])
     async def get(self, ctx):
@@ -266,7 +293,7 @@ class TimeCog(commands.Cog):
     async def remindme_remove(self, ctx, no: int):
         """Remove a specific pending reminder"""
         rlist = sorted(await self.config.user(ctx.author).reminders(), key=lambda x: x[0])
-        if len(rlist) < no:
+        if no < 1 or len(rlist) < no:
             await ctx.send(inline("There is no reminder #{}".format(no)))
             return
         async with self.config.user(ctx.author).reminders() as rms:
@@ -312,9 +339,9 @@ class TimeCog(commands.Cog):
         if match:
             tinstrs, tinstart, reminder = match.groups()
             if reminder is None:
-                if ctx.message.reference is None:
+                reminder = self._resolve_reminder_text(ctx, None)
+                if reminder is None:
                     return await ctx.send_help()
-                reminder = ctx.message.reference.resolved.content
         else:
             match = TIME_IN_PATTERN.search(text)
             if not match:
@@ -326,10 +353,19 @@ class TimeCog(commands.Cog):
             tinstart = "now"
             tinstrs, reminder = match.groups()
             if reminder is None:
-                if ctx.message.reference is None:
+                reminder = self._resolve_reminder_text(ctx, None)
+                if reminder is None:
                     return await ctx.send_help()
-                reminder = ctx.message.reference.resolved.content
-        start = (utcnow() + tin2tdelta(tinstart)).timestamp()
+        now = utcnow()
+        try:
+            start_dt = now + tin2tdelta(tinstart)
+        except (OverflowError, ValueError):
+            raise commands.UserFeedbackCheckFailure(
+                inline("That's way too far in the future! Please keep it in your lifespan!"))
+        if start_dt < now:
+            raise commands.UserFeedbackCheckFailure(inline("Start delay can't be negative."))
+        interval = tin2tdelta_seconds(tinstrs)
+        start = start_dt.timestamp()
 
         async with self.config.guild(ctx.guild).schedules() as schedules:
             if name in schedules:
@@ -339,7 +375,7 @@ class TimeCog(commands.Cog):
                 "start": start,
                 "time": start,
                 "end": 2e11,
-                "interval": tin2tdelta(tinstrs).total_seconds(),
+                "interval": interval,
                 "enabled": True,
                 "channels": [ctx.channel.id],
                 "message": reminder,
@@ -385,10 +421,8 @@ class TimeCog(commands.Cog):
         if not EXACT_DURATION_PATTERN.match(interval_time):
             await ctx.send("Invalid interval.")
             return
-        interval = tin2tdelta(interval_time)
-        if interval is None:
-            return
-        if not await self._update_schedule(ctx, name, {'interval': interval.total_seconds()}):
+        interval = tin2tdelta_seconds(interval_time)
+        if not await self._update_schedule(ctx, name, {'interval': interval}):
             return
         await ctx.tick()
 
@@ -499,19 +533,25 @@ class TimeCog(commands.Cog):
                 gds = await self.config.all_guilds()
                 now = utcnow()
                 for u in urs:
-                    for c, rm in enumerate(urs[u]['reminders']):
+                    for rm in urs[u]['reminders']:
                         if datetime.fromtimestamp(float(rm[0])) < now:
                             async with self.config.user_from_id(u).reminders() as rms:
                                 if len(rm) > 2 and rm[2] != -1:
-                                    rms[c][0] += rms[c][2]
+                                    for stored in rms:
+                                        if list(stored) == list(rm):
+                                            stored[0] += stored[2]
+                                            break
                                 else:
-                                    rms.remove(rm)
+                                    for stored in rms:
+                                        if list(stored) == list(rm):
+                                            rms.remove(stored)
+                                            break
                             try:
                                 if len(rm) > 3 and rm[3] != 0:
                                     await self.bot.get_channel(rm[3]).send(rm[1])
                                 else:
                                     await self.bot.get_user(u).send(rm[1])
-                            except (discord.Forbidden, AttributeError):
+                            except (discord.Forbidden, discord.HTTPException, AttributeError):
                                 pass
                 for g in gds:
                     for n, sc in gds[g]['schedules'].items():
@@ -523,7 +563,7 @@ class TimeCog(commands.Cog):
                             for ch in sc['channels']:
                                 try:
                                     await self.bot.get_channel(ch).send(sc['message'])
-                                except (AttributeError, discord.Forbidden):
+                                except (AttributeError, discord.HTTPException):
                                     pass
         except asyncio.CancelledError:
             pass
@@ -603,7 +643,11 @@ class TimeCog(commands.Cog):
                 await ctx.send(inline(str(e).capitalize()))
                 return
             if rmtime < now:
-                rmtime += timedelta(days=1)
+                has_date = bool(match.get('month') and match.get('day'))
+                if has_date and not match.get('year') and rmtime.date() < now.date():
+                    rmtime += relativedelta(years=1)
+                else:
+                    rmtime += timedelta(days=1)
             rmtime = rmtime.astimezone(pytz.utc).replace(tzinfo=None)
             break
         else:
