@@ -263,7 +263,7 @@ def tin2tdelta(tinstr: str) -> Any:
                     "Invalid unit: {}\nPlease use minutes, hours, days, weeks, months, or, if you're feeling "
                     "especially zealous, years.".format(unit)
                 ))
-        except OverflowError:
+        except (OverflowError, ValueError):
             raise commands.UserFeedbackCheckFailure(inline("Come on... Be reasonable :/"))
     return result
 
@@ -294,7 +294,7 @@ def format_rm_time(ctx_channel: Any, rmtime: datetime, text: str, D_TZ: Any, sho
         )
     return "'{}' on {} {} ({} from now)".format(
         text,
-        D_TZ.fromutc(rmtime).strftime(DT_FORMAT),
+        pytz.utc.localize(rmtime).astimezone(D_TZ).strftime(DT_FORMAT),
         get_tz_name(D_TZ, rmtime),
         ydhm((rmtime - utcnow()).total_seconds() + 2)
     )
