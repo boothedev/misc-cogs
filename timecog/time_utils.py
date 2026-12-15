@@ -40,10 +40,14 @@ TIME_AT_PATTERNS = (
                 |
                 (?P<tomorrow>tomorrow)
             )
-            \s+
+            (?:\s+|$)
         )?
         (?:
-            (?P<hour>\d{1,2})(?:(?::(?P<minute>\d{2}))|(?=\s*(?:am|pm)))\s*(?P<merid>am|pm)?
+            (?P<hour>\d{1,2})(?:
+                :(?P<minute>\d{2})(?=\s|$|(?:am|pm)\b)
+                |
+                (?=\s*(?:am|pm)\b)
+            )\s*(?P<merid>(?:am|pm)\b)?
         )?
         ''',
         re.IGNORECASE | re.VERBOSE,

@@ -122,11 +122,6 @@ class TimeCog(commands.Cog):
                 text = text[1:-1]
             text = text or None
 
-            if not set_tz:
-                await ctx.send(
-                    "Please configure your personal timezone with `{0.prefix}pref timezone` first.".format(ctx))
-                return
-
             now = datetime.now(tz=user_timezone)
             try:
                 parsed_datetime = datetime_from_match(match_dict, now, 'AM')
@@ -136,6 +131,12 @@ class TimeCog(commands.Cog):
             except ValueError as e:
                 await ctx.send(inline(str(e).capitalize()))
                 return
+
+            if not set_tz:
+                await ctx.send(
+                    "Please configure your personal timezone with `{0.prefix}pref timezone` first.".format(ctx))
+                return
+
             if not weekday and reminder_datetime < now.replace(tzinfo=None):
                 has_date = bool(match_dict.get('month') or match_dict.get('month_name'))
                 if has_date and not match_dict.get('year'):

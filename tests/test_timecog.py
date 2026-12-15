@@ -86,12 +86,24 @@ class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(reminder_time, datetime(2026, 12, 14, 20, 0))
         self.assertEqual(text, 'do something')
+    async def test_weekday_alone_parses(self):
+        reminder_time, text = await self.parse('monday')
+
+        self.assertEqual(reminder_time, datetime(2026, 12, 14, 20, 0))
+        self.assertIsNone(text)
+
 
     async def test_weekday_with_numeric_text_keeps_text(self):
         reminder_time, text = await self.parse('monday 2 dozen eggs')
 
         self.assertEqual(reminder_time, datetime(2026, 12, 14, 20, 0))
         self.assertEqual(text, '2 dozen eggs')
+    async def test_weekday_with_am_prefix_word_keeps_text(self):
+        reminder_time, text = await self.parse('monday 2 amber creatures')
+
+        self.assertEqual(reminder_time, datetime(2026, 12, 14, 20, 0))
+        self.assertEqual(text, '2 amber creatures')
+
 
     async def test_weekday_time_keeps_trailing_time_as_text(self):
         reminder_time, text = await self.parse('monday 2pm 4pm soccer game')
@@ -104,12 +116,24 @@ class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(reminder_time, datetime(2027, 1, 1, 20, 0))
         self.assertEqual(text, "Don't forget the event on wednesday")
+    async def test_absolute_date_alone_parses(self):
+        reminder_time, text = await self.parse('2027-01-01')
+
+        self.assertEqual(reminder_time, datetime(2027, 1, 1, 20, 0))
+        self.assertIsNone(text)
+
 
     async def test_tomorrow_keeps_date_in_text(self):
         reminder_time, text = await self.parse('tomorrow 2027-01-01 is the new year!')
 
         self.assertEqual(reminder_time, datetime(2026, 12, 8, 20, 0))
         self.assertEqual(text, '2027-01-01 is the new year!')
+    async def test_tomorrow_alone_parses(self):
+        reminder_time, text = await self.parse('tomorrow')
+
+        self.assertEqual(reminder_time, datetime(2026, 12, 8, 20, 0))
+        self.assertIsNone(text)
+
 
     async def test_month_name_parses(self):
         reminder_time, text = await self.parse('december 11 do something')
@@ -137,6 +161,13 @@ class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(reminder_time, datetime(2026, 12, 12, 20, 0))
         self.assertEqual(text, 'do something')
+    async def test_relative_duration_parses_without_configured_timezone(self):
+        reminder_time, text = await self.parse('5 days do something', set_tz=False)
+
+        self.assertEqual(reminder_time, datetime(2026, 12, 12, 20, 0))
+        self.assertEqual(text, 'do something')
+        self.ctx.send.assert_not_awaited()
+
 
     async def test_relative_duration_abbreviated_days(self):
         reminder_time, text = await self.parse('5d do something')
@@ -344,6 +375,10 @@ class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
     async def test_two_year_max_rejects_absolute(self):
         with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
             await self.parse('2030-01-01 do something')
+    async def test_partial_clock_time_is_rejected(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            await self.parse('10:345 do something')
+
 
     async def test_schedule_interval_rejects_uppercase_units_as_before(self):
         interval_command = timecog.TimeCog.schedule.get_command('interval')
