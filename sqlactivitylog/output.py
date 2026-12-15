@@ -1,90 +1,124 @@
 from dataclasses import dataclass
-from typing import Optional
+from typing import ClassVar, Dict, Optional
 
 
-MAX_PAGE_LEN = 4000
-MAX_COMPONENTS = 40
-ACTION_COLORS = {
-    "EDIT": 0xFEE750,
-    "DELETE": 0xED4245,
-}
+@dataclass(frozen=True)
+class Action:
+    """A message action type and its presentation.
+
+    Presentation attributes live here so new options (indent, etc.) do not
+    need to be threaded through every call site.
+    """
+
+    name: str
+    color: Optional[int] = None
+    bold: bool = True
+    italic: bool = False
+
+    EDIT: ClassVar["Action"]
+    DELETE: ClassVar["Action"]
+    _presets: ClassVar[Dict[str, "Action"]]
+
+    @property
+    def label(self) -> str:
+        text = "[{}]".format(self.name)
+        if self.italic:
+            text = "*{}*".format(text)
+        if self.bold:
+            text = "**{}**".format(text)
+        return text
+
+    @classmethod
+    def from_name(cls, name: str) -> "Action":
+        return cls._presets.get(name, cls(name))
+
+
+Action.EDIT = Action("EDIT", color=0xFEE750)
+Action.DELETE = Action("DELETE", color=0xED4245)
+Action._presets = {"EDIT": Action.EDIT, "DELETE": Action.DELETE}
 
 
 @dataclass(frozen=True)
 class LogComponent:
     text: str
-    accent_color: Optional[int] = None
+    action: Optional[Action] = None
     is_container: bool = True
 
+    @property
+    def accent_color(self) -> Optional[int]:
+        return self.action.color if self.action else None
 
-def format_log_entry(output_values, accent_color=None):
-    metadata_columns = (
+
+class LogOutput:
+    MAX_PAGE_LEN = 4000
+    MAX_COMPONENTS = 40
+    METADATA_COLUMNS = (
         "msg_type",
         "server_id",
         "channel_id",
         "user_id",
         "timestamp",
     )
-    first_line = " • ".join(
-        output_values[column]
-        for column in metadata_columns
-        if column in output_values
-    )
-    extra_lines = [
-        "{}: {}".format(column, value)
-        for column, value in output_values.items()
-        if column not in metadata_columns and column != "clean_content"
-    ]
-    clean_content = output_values.get("clean_content", "")
-    text = "\n".join(
-        line for line in (first_line, *extra_lines, clean_content) if line
-    )
-    return LogComponent(text or " ", accent_color)
 
+    def format_entry(self, output_values, action=None) -> LogComponent:
+        first_line = " • ".join(
+            output_values[column]
+            for column in self.METADATA_COLUMNS
+            if column in output_values
+        )
+        extra_lines = [
+            "{}: {}".format(column, value)
+            for column, value in output_values.items()
+            if column not in self.METADATA_COLUMNS and column != "clean_content"
+        ]
+        clean_content = output_values.get("clean_content", "")
+        text = "\n".join(
+            line for line in (first_line, *extra_lines, clean_content) if line
+        )
+        return LogComponent(text or " ", action)
 
-def pages_to_text(pages):
-    return "\n".join(
-        component.text for page in pages for component in page
-    )
+    def pages_to_text(self, pages) -> str:
+        return "\n".join(
+            component.text for page in pages for component in page
+        )
 
-
-def paginate_log_entries(entries, header=None):
-    pages = []
-    page = []
-    page_length = 0
-    component_count = 0
-
-    def finish_page():
-        nonlocal page, page_length, component_count
-        if page:
-            pages.append(page)
+    def paginate(self, entries, header=None):
+        pages = []
         page = []
         page_length = 0
         component_count = 0
 
-    if header is not None:
-        page.append(LogComponent(header, is_container=False))
-        page_length = len(header)
-        component_count = 1
+        def finish_page():
+            nonlocal page, page_length, component_count
+            if page:
+                pages.append(page)
+            page = []
+            page_length = 0
+            component_count = 0
 
-    for entry in entries:
-        remaining_text = entry.text
-        while remaining_text:
-            if (
-                page_length == MAX_PAGE_LEN
-                or component_count + 2 > MAX_COMPONENTS
-            ):
-                finish_page()
+        if header is not None:
+            page.append(LogComponent(header, is_container=False))
+            page_length = len(header)
+            component_count = 1
 
-            available_length = MAX_PAGE_LEN - page_length
-            chunk = remaining_text[:available_length]
-            page.append(LogComponent(chunk, entry.accent_color))
-            page_length += len(chunk)
-            component_count += 2
-            remaining_text = remaining_text[len(chunk):]
+        for entry in entries:
+            remaining_text = entry.text
+            while remaining_text:
+                if (
+                    page_length == self.MAX_PAGE_LEN
+                    or component_count + 2 > self.MAX_COMPONENTS
+                ):
+                    finish_page()
 
-            if remaining_text:
-                finish_page()
+                available_length = self.MAX_PAGE_LEN - page_length
+                chunk = remaining_text[:available_length]
+                page.append(LogComponent(chunk, entry.action))
+                page_length += len(chunk)
+                component_count += 2
+                remaining_text = remaining_text[len(chunk):]
 
-    finish_page()
-    return pages
+                if remaining_text:
+                    finish_page()
+
+        finish_page()
+        return pages

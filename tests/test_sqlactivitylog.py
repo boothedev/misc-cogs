@@ -68,8 +68,11 @@ class SqlActivityLogSchemaTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SqlActivityLogOutputTests(unittest.TestCase):
+    def setUp(self):
+        self.output = OUTPUT.LogOutput()
+
     def test_generic_query_columns_are_rendered_without_an_action_color(self):
-        entry = OUTPUT.format_log_entry({"answer": "42"})
+        entry = self.output.format_entry({"answer": "42"})
 
         self.assertEqual(entry.text, "answer: 42")
         self.assertIsNone(entry.accent_color)
@@ -80,34 +83,37 @@ class SqlActivityLogOutputTests(unittest.TestCase):
             [OUTPUT.LogComponent("row one"), OUTPUT.LogComponent("row two")],
         ]
 
-        self.assertEqual(OUTPUT.pages_to_text(pages), "header\nrow one\nrow two")
+        self.assertEqual(self.output.pages_to_text(pages), "header\nrow one\nrow two")
 
     def test_pagination_respects_component_and_character_limits(self):
         entries = [
-            OUTPUT.LogComponent("entry {}".format(index), 0xFEE750)
+            OUTPUT.LogComponent("entry {}".format(index), OUTPUT.Action.EDIT)
             for index in range(25)
         ]
-        pages = OUTPUT.paginate_log_entries(entries, header="25 results fetched")
+        pages = self.output.paginate(entries, header="25 results fetched")
 
         self.assertGreater(len(pages), 1)
         for page in pages:
             component_count = sum(
                 1 if not component.is_container else 2 for component in page
             )
-            self.assertLessEqual(component_count, OUTPUT.MAX_COMPONENTS)
+            self.assertLessEqual(component_count, OUTPUT.LogOutput.MAX_COMPONENTS)
             self.assertLessEqual(
                 sum(len(component.text) for component in page),
-                OUTPUT.MAX_PAGE_LEN,
+                OUTPUT.LogOutput.MAX_PAGE_LEN,
             )
 
     def test_oversized_entry_is_split_without_losing_text(self):
-        text = "x" * (OUTPUT.MAX_PAGE_LEN + 10)
-        pages = OUTPUT.paginate_log_entries([OUTPUT.LogComponent(text)])
+        text = "x" * (OUTPUT.LogOutput.MAX_PAGE_LEN + 10)
+        pages = self.output.paginate([OUTPUT.LogComponent(text)])
         components = [component for page in pages for component in page]
 
         self.assertEqual("".join(component.text for component in components), text)
         self.assertTrue(
-            all(len(component.text) <= OUTPUT.MAX_PAGE_LEN for component in components)
+            all(
+                len(component.text) <= OUTPUT.LogOutput.MAX_PAGE_LEN
+                for component in components
+            )
         )
 
 

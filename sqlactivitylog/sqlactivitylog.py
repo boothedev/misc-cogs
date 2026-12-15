@@ -12,16 +12,11 @@ import pytz
 import sys
 from redbot.core import checks, commands, data_manager
 from redbot.core.bot import Red
-from redbot.core.utils.chat_formatting import bold, inline
+from redbot.core.utils.chat_formatting import inline
 import pyodbc
 
 from .database import initialize_schema
-from .output import (
-    ACTION_COLORS,
-    format_log_entry,
-    pages_to_text,
-    paginate_log_entries,
-)
+from .output import Action, LogOutput
 
 warnings.filterwarnings("ignore")  # AIOODBC sucks
 logger = logging.getLogger('red.misc-cogs.sqlactivitylog')
@@ -145,6 +140,7 @@ class SqlActivityLogger(commands.Cog):
         self.insert_timing = deque(maxlen=1000)
         self.db_path = DB_FILE
         self.pool = None
+        self.output = LogOutput()
 
     async def red_get_data_for_user(self, *, user_id):
         """Get a user's personal data."""
@@ -165,7 +161,7 @@ class SqlActivityLogger(commands.Cog):
         result_pages = await self.query_and_save(
             None, None, GET_USER_DATA_QUERY, values, column_data
         )
-        data += pages_to_text(result_pages)
+        data += self.output.pages_to_text(result_pages)
 
         return {"user_data.txt": BytesIO(data.encode())}
 
@@ -391,7 +387,7 @@ class SqlActivityLogger(commands.Cog):
 
         header = None
         if verbose:
-            header = "{} results fetched in {}s".format(
+            header = "exlog: {} results fetched in {}s".format(
                 len(rows), round(execution_time, 2)
             )
 
@@ -401,7 +397,7 @@ class SqlActivityLogger(commands.Cog):
 
             cols = next(zip(*row.cursor_description))
             output_values = {}
-            accent_color = None
+            action = None
 
             for col in column_names:
                 if col not in cols:
@@ -437,16 +433,16 @@ class SqlActivityLogger(commands.Cog):
                     value = server_obj.name if server_obj else value
                     value = inline("sv[{}]".format(value))
                 if col == 'msg_type':
-                    accent_color = ACTION_COLORS.get(value)
-                    value = bold('[{}]'.format(value))
+                    action = Action.from_name(value)
+                    value = action.label
                 if col == 'clean_content':
                     value = ">>> {}".format(value)
 
                 output_values[col] = value
 
-            log_entries.append(format_log_entry(output_values, accent_color))
+            log_entries.append(self.output.format_entry(output_values, action))
 
-        return paginate_log_entries(log_entries, header)
+        return self.output.paginate(log_entries, header)
 
 
     @commands.Cog.listener("on_message_edit")
