@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+import discord
 import pytz
 
 from timecog import time_utils, timecog
@@ -30,6 +31,22 @@ def local_to_utc(year, month, day, hour, minute, tz=USER_TIMEZONE):
     else:
         aware = local.replace(tzinfo=tz)
     return aware.astimezone(pytz.UTC).replace(tzinfo=None)
+
+
+class OneShotTimer:
+    """Yields exactly once, then stops, for deterministic reminderloop tests."""
+
+    def __init__(self, *args, **kwargs):
+        self._done = False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self._done:
+            raise StopAsyncIteration
+        self._done = True
+        return True
 
 
 class FrozenDateTime(datetime):
@@ -532,6 +549,180 @@ class RemindMeParseTests(unittest.IsolatedAsyncioTestCase):
 
         self.ctx.send.assert_awaited_once_with('Failed to parse argument: not a time')
 
+    async def test_time_command_reports_invalid_out_of_range_offset(self):
+        await timecog.TimeCog.time.callback(self.cog, self.ctx, tz='UTC+25')
+
+        self.ctx.send.assert_awaited_once_with('Failed to parse tz: UTC+25')
+
+    async def _run_reminderloop(self, reminders, send_side_effect=None):
+        live = [list(r) for r in reminders]
+        user_id = 12345
+        user = SimpleNamespace(send=AsyncMock(side_effect=send_side_effect))
+        user_config = SimpleNamespace(reminders=lambda: async_context(live))
+        self.cog.config = SimpleNamespace(
+            all_users=AsyncMock(return_value={user_id: {'reminders': [list(r) for r in live]}}),
+            all_guilds=AsyncMock(return_value={}),
+            user_from_id=Mock(return_value=user_config),
+        )
+        self.cog.bot = SimpleNamespace(
+            wait_until_ready=AsyncMock(),
+            get_cog=Mock(return_value=self.cog),
+            get_user=Mock(return_value=user),
+            get_channel=Mock(return_value=None),
+        )
+        with patch.object(timecog, 'repeating_timer', OneShotTimer), patch.object(
+            timecog, 'utcnow', return_value=FROZEN_NOW_UTC
+        ):
+            await self.cog.reminderloop()
+        return live, user
+
+    async def test_reminderloop_mixed_due_reminders_no_crash(self):
+        live, user = await self._run_reminderloop(
+            [[0.0, 'once', -1, 0], [0.0, 'repeat', 60, 0]]
+        )
+
+        self.assertEqual(live, [[60.0, 'repeat', 60, 0]])
+        self.assertEqual(user.send.await_count, 2)
+        self.assertEqual([c.args[0] for c in user.send.await_args_list], ['once', 'repeat'])
+
+    async def test_reminderloop_send_httpexception_does_not_kill_loop(self):
+        live, _ = await self._run_reminderloop(
+            [[0.0, 'once', -1, 0]],
+            send_side_effect=discord.HTTPException(Mock(), 'boom'),
+        )
+
+        self.assertEqual(live, [])
+
+    async def test_every_rejects_month_interval(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            await timecog.TimeCog.every.callback(self.cog, self.ctx, text='1 month do something')
+
+    async def test_every_rejects_year_interval(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            await timecog.TimeCog.every.callback(self.cog, self.ctx, text='1 year do something')
+
+    async def test_every_rejects_non_positive_interval(self):
+        for text in ('0d do something', '-1d do something', 'now do something'):
+            with self.subTest(text=text):
+                with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+                    await timecog.TimeCog.every.callback(self.cog, self.ctx, text=text)
+
+    async def test_every_rejects_negative_start_delay(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            await timecog.TimeCog.every.callback(
+                self.cog, self.ctx, text='1d in -3 minutes do something'
+            )
+
+    async def test_schedule_rejects_month_interval(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            await timecog.TimeCog.schedule.callback(
+                self.cog, self.ctx, name='weekly', text='1 month something'
+            )
+
+    async def test_schedule_rejects_non_positive_interval(self):
+        for text in ('0d something', '-1d something', 'now something'):
+            with self.subTest(text=text):
+                with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+                    await timecog.TimeCog.schedule.callback(
+                        self.cog, self.ctx, name='weekly', text=text
+                    )
+
+    async def test_schedule_rejects_negative_start_delay(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            await timecog.TimeCog.schedule.callback(
+                self.cog, self.ctx, name='weekly', text='1d in -3 minutes something'
+            )
+
+    async def test_schedule_interval_rejects_month_year_zero_negative(self):
+        interval_command = timecog.TimeCog.schedule.get_command('interval')
+        for interval_time in ('1 month', '1 year', '0d', '-1d'):
+            with self.subTest(interval_time=interval_time):
+                with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+                    await interval_command.callback(
+                        self.cog, self.ctx, name='weekly', interval_time=interval_time
+                    )
+
+    async def test_every_without_reminder_text_sends_help(self):
+        ctx = SimpleNamespace(author=object(), prefix='!', send=AsyncMock(),
+                              send_help=AsyncMock(), message=SimpleNamespace(reference=None))
+        reminders = []
+        user_config = SimpleNamespace(
+            reminders=lambda: async_context(reminders),
+            show_tz=AsyncMock(return_value=True),
+        )
+        self.cog.config = SimpleNamespace(user=Mock(return_value=user_config))
+
+        await timecog.TimeCog.every.callback(self.cog, ctx, text='1d')
+
+        ctx.send_help.assert_awaited_once()
+        self.assertEqual(reminders, [])
+
+    async def test_every_unresolved_reference_sends_help(self):
+        ctx = SimpleNamespace(
+            author=object(), prefix='!', send=AsyncMock(), send_help=AsyncMock(),
+            message=SimpleNamespace(reference=SimpleNamespace(resolved=None)),
+        )
+
+        await timecog.TimeCog.every.callback(self.cog, ctx, text='1d')
+
+        ctx.send_help.assert_awaited_once()
+
+    async def test_add_reminder_unresolved_reference_sends_help(self):
+        self.cog.remindme_parse = AsyncMock(return_value=(datetime(2026, 12, 10), None))
+        ctx = SimpleNamespace(
+            author=object(), prefix='!', send=AsyncMock(), send_help=AsyncMock(),
+            channel=object(),
+            message=SimpleNamespace(reference=SimpleNamespace(resolved=None)),
+        )
+
+        await self.cog._add_reminder(ctx, 'tomorrow', 0, 'I will tell you ')
+
+        ctx.send_help.assert_awaited_once()
+        ctx.send.assert_not_awaited()
+
+    async def test_omitted_year_same_day_past_time_is_rejected(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            await self.parse('december 7 10:00am Do something')
+
+    async def test_omitted_year_numeric_same_day_past_time_is_rejected(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            await self.parse('12-07 10:00 Do something')
+
+    async def test_exact_omitted_year_past_date_rolls_to_next_year(self):
+        reminder_time = await self.parse_exact('01-01')
+
+        self.assertEqual(reminder_time, local_to_utc(2027, 1, 1, 12, 0))
+
+    async def test_exact_date_time_without_meridiem_is_24h(self):
+        reminder_time = await self.parse_exact('2026-12-10 06:12')
+
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 10, 6, 12))
+
+    async def test_month_name_with_year(self):
+        reminder_time, text = await self.parse('december 11 2027 Note')
+
+        self.assertEqual(reminder_time, local_to_utc(2027, 12, 11, 12, 0))
+        self.assertEqual(text, 'Note')
+
+    async def test_month_name_year_like_note_not_parsed_as_year(self):
+        reminder_time, text = await self.parse('december 11 2 dozen eggs')
+
+        self.assertEqual(reminder_time, local_to_utc(2026, 12, 11, 12, 0))
+        self.assertEqual(text, '2 dozen eggs')
+
+    async def test_remove_rejects_non_positive_index(self):
+        reminders = [(1.0, 'one'), (2.0, 'two')]
+        user_config = SimpleNamespace(reminders=AsyncMock(return_value=reminders))
+        self.cog.config = SimpleNamespace(user=Mock(return_value=user_config))
+        for no in (0, -5):
+            with self.subTest(no=no):
+                self.ctx.send = AsyncMock()
+                await timecog.TimeCog.remindme_remove.callback(self.cog, self.ctx, no=no)
+                self.ctx.send.assert_awaited_once_with(
+                    timecog.inline('There is no reminder #{}'.format(no))
+                )
+                self.assertEqual(reminders, [(1.0, 'one'), (2.0, 'two')])
+
 
 class TimeUtilityTests(unittest.TestCase):
     def test_timestr_to_time_accepts_supported_clock_formats(self):
@@ -608,6 +799,52 @@ class TimeUtilityTests(unittest.TestCase):
     def test_duration_parser_rejects_seconds(self):
         with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
             time_utils.tin2tdelta('5 seconds')
+
+    def test_timezone_parser_supports_fractional_offsets(self):
+        self.assertEqual(
+            time_utils.tzstr_to_tz('UTC+5:30').utcoffset(None),
+            timedelta(hours=5, minutes=30),
+        )
+        self.assertEqual(
+            time_utils.tzstr_to_tz('UTC-3:30').utcoffset(None),
+            timedelta(hours=-3, minutes=-30),
+        )
+
+    def test_timezone_parser_rejects_out_of_range_offsets(self):
+        for tzstr in ('UTC+25', 'UTC+24', 'UTC-24', 'UTC+99'):
+            with self.subTest(tzstr=tzstr):
+                with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+                    time_utils.tzstr_to_tz(tzstr)
+
+    def test_timezone_parser_rejects_invalid_minutes(self):
+        with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+            time_utils.tzstr_to_tz('UTC+5:60')
+
+    def test_duration_seconds_rejects_months_and_years(self):
+        for tinstr in ('1 month', '1 year', '2 months'):
+            with self.subTest(tinstr=tinstr):
+                with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+                    time_utils.tin2tdelta_seconds(tinstr)
+
+    def test_duration_seconds_rejects_non_positive(self):
+        for tinstr in ('0d', '-1d', 'now'):
+            with self.subTest(tinstr=tinstr):
+                with self.assertRaises(timecog.commands.UserFeedbackCheckFailure):
+                    time_utils.tin2tdelta_seconds(tinstr)
+
+    def test_duration_seconds_accepts_positive(self):
+        self.assertEqual(time_utils.tin2tdelta_seconds('1 day'), 86400.0)
+        self.assertEqual(time_utils.tin2tdelta_seconds('2 hours'), 7200.0)
+
+    def test_reminder_format_dst_fallback_uses_aware_local_name(self):
+        reminder_time = datetime(2026, 11, 1, 7, 30)
+        with patch.object(time_utils, 'utcnow', return_value=datetime(2026, 10, 31, 7, 30)):
+            result = time_utils.format_rm_time(
+                object(), reminder_time, 'Task', pytz.timezone('America/Los_Angeles'), True
+            )
+
+        self.assertIn('12:30 AM', result)
+        self.assertIn('PDT', result)
 
 
 if __name__ == '__main__':
